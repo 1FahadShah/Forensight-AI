@@ -23,6 +23,71 @@ class AnomalyDetector:
         self.contamination = contamination
         self.model = None
         self.scaler = StandardScaler()
+
+    def detect_statistical_baseline(
+        self,
+        values: List[float],
+        z_threshold: float = 2.5,
+   ) -> Dict[str, Any]:
+        """Detect outliers using statistical baseline (Z-score method).
+
+        Computes the mean and standard deviation of the provided values,
+        then identifies observations that deviate beyond the z-threshold.
+
+        This is useful for establishing behavioral baselines from historical
+        database activity and identifying deviations that may indicate
+        suspicious activity.
+
+        Args:
+            values: List of numerical values (e.g., query count per hour,
+                    retrieval volume, modification frequency).
+            z_threshold: Number of standard deviations from the mean
+                         considered anomalous (default: 2.5).
+
+        Returns:
+            Dictionary containing:
+            - mean: The computed mean
+            - std: The computed standard deviation
+            - outliers: List of values exceeding the z-threshold
+            - outlier_indices: Indices of the outlier values
+            - z_scores: Corresponding Z-scores for all values
+        """
+        import numpy as np
+
+        if not values:
+            return {
+                "mean": 0.0,
+                "std": 0.0,
+                "outliers": [],
+                "outlier_indices": [],
+                "z_scores": [],
+            }
+
+        arr = np.array(values, dtype=float)
+        mean = float(np.mean(arr))
+        std = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0
+
+        if std == 0:
+            return {
+                "mean": mean,
+                "std": 0.0,
+                "outliers": [],
+                "outlier_indices": [],
+                "z_scores": [0.0] * len(arr),
+            }
+
+        z_scores = [(x - mean) / std for x in arr]
+        outlier_mask = [abs(z) > z_threshold for z in z_scores]
+        outlier_indices = [i for i, is_outlier in enumerate(outlier_mask) if is_outlier]
+        outliers = [arr[i] for i in outlier_indices]
+
+        return {
+            "mean": mean,
+            "std": std,
+            "outliers": outliers,
+            "outlier_indices": outlier_indices,
+            "z_scores": z_scores,
+        }
         self._feature_columns: List[str] = []
 
     def _build_model(self):
