@@ -165,11 +165,114 @@ class AnomalyDetector:
             )
         return results
 
-    def save(self, path: str):
-        joblib.dump({"model": self.model, "scaler": self.scaler, "features": self._feature_columns}, path)
+    def detect_with_adaptive_contamination(
+        self, values: List[float], baseline_contamination: float = 0.1
+    ) -> Dict[str, Any]:
+        """Detect anomalies with adaptive contamination parameter.
 
-    def load(self, path: str):
-        bundle = joblib.load(path)
-        self.model = bundle["model"]
-        self.scaler = bundle["scaler"]
-        self._feature_columns = bundle["features"]
+        Adjusts the contamination parameter based on the data distribution:
+        - If data has high variance, use higher contamination
+        - If data is tightly clustered, use lower contamination
+        - Returns both detection results and contamination analysis
+
+        Args:
+            values: List of numerical values to analyze
+            baseline_contamination: Base contamination rate (default: 0.1)
+
+        Returns:
+            Dictionary with:
+            - model_type: 'isolation_forest' or 'statistical'
+            - effective_contamination: The contamination actually used
+            - outliers: List of outlier values
+            - outlier_count: Number of outliers detected
+            - contamination_ratio: Outlier ratio in the data
+            - analysis: Additional statistical analysis
+        """
+        import numpy as np
+
+        if not values or len(values) < 3:
+            return {
+                "model_type": self.model_type,
+                "effective_contamination": baseline_contamination,
+                "outliers": [],
+                "outlier_count": 0,
+                "contamination_ratio": 0.0,
+                "analysis": {},
+            }
+
+        arr = np.array(values, dtype=float)
+        n = len(arr)
+
+        # Analyze data distribution for adaptation
+        mean = float(np.mean(arr))
+        std = float(np.std(arr, ddof=1))
+        median = float(np.median(arr))
+        mad = float(np.median(np.abs(arr - median)))  # Median absolute deviation
+
+        # Adapt contamination based on variance
+        # Coefficient of variation
+        cv = std / abs(mean) if mean != 0 else 1.0
+
+        # If high variance, increase contamination; if low, decrease
+        if cv > 1.0:
+            effective_contamination = min(0.5, baseline_contamination * 2)
+        elif cv > 0.5:
+            effective_contamination = min(0.3, baseline_contamination * 1.5)
+        else:
+            effective_contamination = max(0.01, baseline_contamination * 0.8)
+
+        # Use Isolation Forest with adapted contamination
+        from sklearn.ensemble import IsolationForest
+
+        # Reshape data for Isolation Forest
+        X = arr.reshape(-1, 1)
+
+        try:
+            iso_model = IsolationForest(
+                contamination=effective_contamination,
+                random_state=42,
+                n_estimators=100,
+            )
+            iso_labels = iso_model.fit_predict(X)
+            outlier_indices = np.where(iso_labels == -1)[0]
+            outlier_values = arr[outlier_indices]
+
+            # Calculate additional analysis
+            analysis: Dict[str, Any] = {
+                "mean": mean,
+                "std": std,
+                "cv": round(cv, 4),
+                "median": median,
+                "mad": mad,
+            }
+
+            return {
+                "model_type": "isolation_forest",
+                "effective_contamination": effective_contamination,
+                "outliers": outlier_values.tolist() if len(outlier_values) > 0 else [],
+                "outlier_count": len(outlier_indices),
+                "contamination_ratio": round(len(outlier_indices) / n, 4),
+                "analysis": analysis,
+            }
+
+        except Exception as e:
+            # Fallback to simple statistical detection
+            z_scores = np.abs((arr - mean) / std) if std > 0 else np.zeros(n)
+            z_threshold = 2.5  # Default Z-score threshold
+            outlier_mask = z_scores > z_threshold
+            outlier_indices = np.where(outlier_mask)[0]
+            outlier_values = arr[outlier_indices]
+
+            return {
+                "model_type": "statistical_fallback",
+                "effective_contamination": baseline_contamination,
+                "outliers": outlier_values.tolist() if len(outlier_values) > 0 else [],
+                "outlier_count": len(outlier_indices),
+                "contamination_ratio": round(len(outlier_indices) / n, 4),
+                "analysis": {
+                    "mean": mean,
+                    "std": std,
+                    "z_threshold": z_threshold,
+                    "max_z_score": float(np.max(z_scores)) if len(z_scores) > 0 else 0.0,
+                },
+            }
