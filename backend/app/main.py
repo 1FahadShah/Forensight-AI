@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import engine, Base, get_db
 from app.db import models  # noqa: F401  (ensures models are registered with Base)
-from app.api import evidence, analysis, reports, db_connections, cases, sqlite_analysis
+from app.api import evidence, analysis, reports, db_connections, cases, sqlite_analysis, correlation
 
 # Create all database tables on startup (platform metadata: cases, evidence,
 # integrity records, custody events). This is separate from forensic evidence
@@ -43,6 +43,9 @@ app.include_router(analysis.router, prefix="/api/v1/analysis", tags=["AI/ML Anal
 app.include_router(reports.router, prefix="/api/v1/reports", tags=["Forensic Reports"])
 app.include_router(
     sqlite_analysis.router, prefix="/api/v1/sqlite", tags=["SQLite Forensic Analysis"]
+)
+app.include_router(
+    correlation.router, prefix="/api/v1/correlation", tags=["Evidence Correlation"]
 )
 
 
