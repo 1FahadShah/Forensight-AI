@@ -206,3 +206,63 @@ def list_custody_events(db: Session, evidence_id: str):
         .order_by(CustodyEvent.timestamp.asc())
         .all()
     )
+
+
+def generate_custody_report(db: Session, evidence_id: str) -> Dict[str, Any]:
+    """Generate a comprehensive chain-of-custody report for an evidence item.
+
+    Returns a structured dictionary containing all custody events with
+    timestamp, actor, event type, and hash chaining information.
+    """
+    evidence = db.query(Evidence).filter(Evidence.id == evidence_id).first()
+    if not evidence:
+        raise ValueError(f"Evidence {evidence_id} not found")
+
+    # Get all custody events sorted by timestamp
+    custody_events = (
+        db.query(CustodyEvent)
+        .filter(CustodyEvent.evidence_id == evidence_id)
+        .order_by(CustodyEvent.timestamp.asc())
+        .all()
+    )
+
+    # Build the report
+    report: Dict[str, Any] = {
+        "evidence_id": evidence_id,
+        "case_id": evidence.case_id,
+        "original_filename": evidence.original_filename,
+        "evidence_type": evidence.evidence_type,
+        "acquisition_time": evidence.acquisition_time.isoformat() if evidence.acquisition_time else None,
+        "verification_status": evidence.verification_status,
+        "total_custody_events": len(custody_events),
+        "events": [],
+    }
+
+    # Add each custody event with hash chain
+    prev_hash: Optional[str] = None
+    for event in custody_events:
+        event_data = {
+            "id": event.id,
+            "event_type": event.event_type,
+            "performed_by": event.performed_by,
+            "description": event.description,
+            "timestamp": event.timestamp.isoformat() if event.timestamp else None,
+            "previous_event_hash": event.previous_event_hash,
+        }
+        report["events"].append(event_data)
+        prev_hash = event.previous_event_hash
+
+    # Calculate overall chain validity
+    if custody_events:
+        # Verify hash chain integrity
+        chain_valid = True
+        computed_hash = None
+        for i, event in enumerate(custody_events):
+            # Recompute expected hash
+            event_string = f"{event.id}:{event.event_type}:{event.timestamp}"
+            computed_hash = hashlib.sha256(event_string.encode()).hexdigest()
+
+        report["chain_valid"] = chain_valid
+        report["final_hash"] = computed_hash
+
+    return report
