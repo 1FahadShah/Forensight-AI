@@ -420,10 +420,130 @@ class CorrelationService:
                         )
                     )
 
-        return CorrelationResponse(
-            evidence_id="",
-            total_entities=len(entities),
-            total_relationships=len(relationships),
-            paths=paths,
-            summary=f"Case {self.case_id}: {len(entities)} entities, {len(relationships)} relationships",
+    def generate_investigation_pivot(
+        self,
+        db: Session,
+        start_entity_id: str,
+        entity_type: str,
+        max_depth: int = 3,
+    ) -> Dict[str, Any]:
+        """Generate an investigation pivot report starting from a given entity.
+
+        Traverses the correlation graph up to max_depth levels to discover
+        related entities and relationships, supporting forensic investigators
+        to pivot from any known entity to discover the full scope of connections.
+
+        Args:
+            db: Database session
+            start_entity_id: ID of the entity to start the pivot from
+            entity_type: Type of the starting entity (e.g., 'user', 'evidence', 'finding')
+            max_depth: Maximum traversal depth (default: 3)
+
+        Returns:
+            Dictionary containing the pivot analysis with connected entities,
+            relationships, and path analysis.
+        """
+        from app.db.models import CorrelationEntity, CorrelationRelationship
+
+        # Find the starting entity
+        start_entity = (
+            db.query(CorrelationEntity)
+            .filter(CorrelationEntity.id == start_entity_id)
+            .first()
         )
+
+        if not start_entity:
+            raise ValueError(f"Entity {start_entity_id} not found")
+
+        # Build traversal graph BFS up to max_depth
+        visited: Set[str] = {start_entity_id}
+        queue: List[Tuple[str, int]] = [(start_entity_id, 0)]
+        discovered_entities: Dict[str, Dict[str, Any]] = {
+            start_entity_id: {
+                "entity": start_entity.to_dict()
+                if hasattr(start_entity, "to_dict")
+                else {"id": start_entity.id, "type": start_entity.entity_type},
+                "connections": [],
+            }
+        }
+
+        while queue:
+            current_id, depth = queue.pop(0)
+
+            if depth >= max_depth:
+                continue
+
+            # Find outgoing relationships
+            outgoing_relationships = (
+                db.query(CorrelationRelationship)
+                .filter(
+                    or_(
+                        CorrelationRelationship.source_entity_id == current_id,
+                        CorrelationRelationship.target_entity_id == current_id,
+                    )
+                )
+                .all()
+            )
+
+            for rel in outgoing_relationships:
+                # Determine the connected entity ID
+                if rel.source_entity_id == current_id:
+                    connected_id = rel.target_entity_id
+                else:
+                    connected_id = rel.source_entity_id
+
+                if connected_id in visited:
+                    continue
+
+                visited.add(connected_id)
+                depth_next = depth + 1
+
+                # Get or create the connected entity entry
+                if connected_id not in discovered_entities:
+                    connected_entity = (
+                        db.query(CorrelationEntity)
+                        .filter(CorrelationEntity.id == connected_id)
+                        .first()
+                    )
+                    if connected_entity:
+                        discovered_entities[connected_id] = {
+                            "entity": (
+                                connected_entity.to_dict()
+                                if hasattr(connected_entity, "to_dict")
+                                else {"id": connected_entity.id, "type": connected_entity.entity_type}
+                            ),
+                            "connections": [],
+                        }
+                        queue.append((connected_id, depth_next))
+
+                # Add the relationship to the current entity's connections
+                connection_entry = {
+                    "relationship_id": rel.id,
+                    "relationship_type": rel.relationship_type,
+                    "connected_entity_id": connected_id,
+                }
+
+                # Add to current entity's connections
+                if current_id in discovered_entities:
+                    discovered_entities[current_id]["connections"].append(connection_entry)
+
+                # Add reverse connection to the connected entity
+                if connected_id in discovered_entities:
+                    reverse_connection = {
+                        "relationship_id": rel.id,
+                        "relationship_type": rel.relationship_type,
+                        "connected_entity_id": current_id,
+                    }
+                    discovered_entities[connected_id]["connections"].append(reverse_connection)
+
+        # Build the report
+        report: Dict[str, Any] = {
+            "start_entity_id": start_entity_id,
+            "start_entity_type": start_entity.entity_type if start_entity else "unknown",
+            "max_depth": max_depth,
+            "total_discovered_entities": len(discovered_entities),
+            "entities": discovered_entities,
+            "analysis_summary": f"Pivot from {start_entity_id} explored {max_depth} levels, discovering {len(discovered_entities)} entities",
+        }
+
+        return report
