@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+.env
+*.pickle
+*.pkl
+*.joblib
+
+# Node
+node_modules/
+npm-debug.log*
+build/
+dist/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Forensight-AI specific
+evidence/*
+reports/*
+!evidence/.gitkeep
+!reports/.gitkeep
+
+# Platform metadata database (auto-generated at runtime)
+*.db
+
+# Logs
+*.log
+server_out.log
+server_err.log
+
+# OS
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Docker
+.dockerignore
+
+# Jupyter
+.ipynb_checkpoints
