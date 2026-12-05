@@ -164,3 +164,35 @@ class DeletedRecordCandidate(Base):
     validation_notes = Column(Text, nullable=True)
 
     artifact = relationship("Artifact", back_populates="deleted_candidates")
+
+
+class CorrelationEntity(Base):
+    __tablename__ = "correlation_entities"
+
+    id = Column(String, primary_key=True, default=_guid)
+    entity_id = Column(String, unique=True, index=True, nullable=False)
+    case_id = Column(String, ForeignKey("cases.id"), nullable=False)
+    entity_type = Column(String, nullable=False)
+    name = Column(String, nullable=False)
+    properties = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    outgoing_relationships = relationship("CorrelationRelationship", foreign_keys="CorrelationRelationship.source_entity_id", back_populates="source_entity", cascade="all, delete-orphan")
+    incoming_relationships = relationship("CorrelationRelationship", foreign_keys="CorrelationRelationship.target_entity_id", back_populates="target_entity", cascade="all, delete-orphan")
+
+
+class CorrelationRelationship(Base):
+    __tablename__ = "correlation_relationships"
+
+    id = Column(String, primary_key=True, default=_guid)
+    case_id = Column(String, ForeignKey("cases.id"), nullable=False)
+    source_entity_id = Column(String, ForeignKey("correlation_entities.id"), nullable=False)
+    target_entity_id = Column(String, ForeignKey("correlation_entities.id"), nullable=False)
+    relationship_type = Column(String, nullable=False)
+    evidence_source = Column(String, nullable=True)
+    confidence = Column(Float, default=1.0)
+    properties = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    source_entity = relationship("CorrelationEntity", foreign_keys=[source_entity_id], back_populates="outgoing_relationships")
+    target_entity = relationship("CorrelationEntity", foreign_keys=[target_entity_id], back_populates="incoming_relationships")
